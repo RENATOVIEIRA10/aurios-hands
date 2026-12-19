@@ -1,3 +1,5 @@
+![morador](assets/banner.svg)
+
 # Morador
 
 Um residente local que dá mãos rápidas ao seu agente de IA dentro do seu próprio computador Linux.
