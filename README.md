@@ -1,14 +1,14 @@
 ![morador](assets/banner.svg)
 
-# Morador
+# Aurios Hands
 
-Um residente local que dá mãos rápidas ao seu agente de IA dentro do seu próprio computador Linux.
+Aurios Hands: um residente local que dá mãos rápidas ao seu agente de IA dentro do seu próprio computador Linux.
 
-O agente manda o plano inteiro numa chamada só. O morador executa local, na sua sessão gráfica, e devolve o resultado com uma prova pequena no fim. Sem print a cada clique. Sem controle remoto lento.
+O agente manda o plano inteiro numa chamada só. O Aurios Hands executa local, na sua sessão gráfica, e devolve o resultado com uma prova pequena no fim. Sem print a cada clique. Sem controle remoto lento.
 
 ## Por que existe
 
-Controle remoto de tela é lento: print, espera, clique, print de novo. O morador inverte isso. Ele mora na máquina, lê a árvore de acessibilidade primeiro, espera as condições localmente e só devolve uma imagem pequena quando precisa provar que terminou.
+Controle remoto de tela é lento: print, espera, clique, print de novo. O Aurios Hands inverte isso. Ele mora na máquina, lê a árvore de acessibilidade primeiro, espera as condições localmente e só devolve uma imagem pequena quando precisa provar que terminou.
 
 Numa tarefa real de achar um contato no WhatsApp Desktop, o tempo medido foi de cerca de 2 segundos no notebook, com zero prints durante a execução e um recorte pequeno no fim.
 
@@ -27,7 +27,7 @@ Numa tarefa real de achar um contato no WhatsApp Desktop, o tempo medido foi de 
 Pré-requisito: computer-use-linux instalado e rodando na sessão gráfica, Debian ou derivado com GNOME Wayland foi o ambiente testado.
 
 ```bash
-git clone https://github.com/RENATOVIEIRA10/morador.git
+git clone https://github.com/RENATOVIEIRA10/aurios-hands.git
 cd morador
 ./install.sh
 ```
@@ -84,7 +84,7 @@ MIT. Veja [LICENSE](LICENSE).
 
 ---
 
-# Morador (English)
+# Aurios Hands (English)
 
 A local resident that gives your AI agent fast hands inside your own Linux computer.
 
