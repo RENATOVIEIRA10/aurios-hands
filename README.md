@@ -14,9 +14,26 @@ Numa tarefa real de achar um contato no WhatsApp Desktop, o tempo medido foi de 
 
 ## Estado atual
 
-Versão pública atual do servidor: 4, conforme o campo `version` da rota `/health`.
+Versão pública atual do servidor: 8, conforme o campo `version` da rota `/health`.
 
 Ambiente testado: Debian 13 com GNOME Wayland, em um notebook. Outros ambientes Linux podem funcionar, mas ainda não foram validados aqui.
+
+## Novidades da versão 8
+
+- Mouse direto sem captura: `mouse_move`, `mouse_click` e `scroll` com coordenada relativa à janela e foco conferido antes. Zero print nesses passos.
+- Árvore de acessibilidade esqueleto, comum em app Electron sem acessibilidade do renderer, não entra em retry longo. O `click_text` cai direto no fallback configurado.
+- `wait_change` tem teto de capturas e intervalo mínimo de leitura. Nada de print em loop.
+- Cache curto da árvore e das janelas, invalidado quando uma ação muda a tela.
+- OCR local opcional com RapidOCR, só no recorte da janela e sem devolver o print. Aponte `MORADOR_OCR_PYTHON` para o Python do ambiente que tem o RapidOCR. Sem isso, os passos de OCR respondem erro claro e o resto continua funcionando.
+- Clique e teclado por uinput quando o usuário tem permissão em `/dev/uinput`, com fallback para o computer-use-linux.
+
+Teste da versão 8, sem tocar na sua tela:
+
+```bash
+python3 test_v8.py
+```
+
+Ele cobre árvore esqueleto sem retry, mouse direto com zero captura e teto do `wait_change`, com um MCP falso.
 
 ## Como funciona
 
@@ -90,7 +107,7 @@ Leia [SECURITY.md](SECURITY.md) antes de expor qualquer parte deste projeto fora
 ## Limites honestos
 
 - Testado em Debian 13, GNOME Wayland, em um notebook só.
-- App Electron expõe pouco na árvore de acessibilidade. Nesses casos, o projeto usa cache de coordenadas e um recorte final de prova.
+- App Electron expõe pouco na árvore de acessibilidade. Nesses casos, o projeto usa cache de coordenadas, OCR local opcional e um recorte final de prova.
 - O clique físico de emergência tem uma janela curta de supressão depois do clique sintético do próprio Aurios Hands. Um clique físico dentro de cerca de 0,8 segundo pode ser ignorado.
 - Coordenadas de cache dependem do tamanho da janela. Mudou o layout, precisa recalibrar.
 - Isto dá ao agente as suas mãos na sua máquina. Rode só com agente em quem você confia e leia o código antes.

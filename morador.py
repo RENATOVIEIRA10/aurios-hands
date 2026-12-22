@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Morador: residente local para agentes de IA no Linux.
+"""Morador local do Aurios Hands.
 
 Roda na sessão gráfica do usuário, escuta só em 127.0.0.1:5210, recebe a
 tarefa inteira numa chamada só, executa local contra o computer-use-linux
@@ -15,6 +15,11 @@ Passos:
   {"wait_window": {"title_contains": "OpenBot", "timeout_ms": 5000}}
   {"assert_focused": {"title_contains": "OpenBot"}}
   {"click_text": {"window_title": "App", "text": "Salvar", "timeout_ms": 5000}}
+  v5: click_text pega get_app_state, usa snapshot_id + element_index
+  do computer-use novo; se a arvore nao achar, fallback RapidOCR
+  local no recorte da janela (sem devolver print) e clica no centro
+  do texto. {"ocr_click": {"window_title":"App","text":"Salvar"}}
+  {"template_click": {"template":"/caminho/icone.png","threshold":0.85}}
   {"retry": {"times": 3, "delay_ms": 200, "step": {...}}}
 Defaults: sem print por passo e sem print devolvido durante a tarefa.
 Leitura por árvore de acessibilidade primeiro. App Electron sem árvore:
@@ -28,7 +33,7 @@ Passos v4, tecnicas adaptadas sem copiar codigo:
   deskwright e computer-use-linux (Apache-2.0 e MIT): acao semantica
   AT-SPI no widget, sem coordenada e sem print depois de cada passo.
   {"semantic_action": {"tool": "perform_action", "args": {...}}}
-  {"type_local": {"text": "exemplo", "select_all": true}}
+  {"type_local": {"text": "Nome do contato", "select_all": true}}
   Teclado uinput local pra texto simples, fallback MCP pro resto.
   HTTP keepalive pro cliente reaproveitar a conexao do tunel.
 Passos v3, tecnicas adaptadas sem copiar codigo:
@@ -46,9 +51,20 @@ Passos v3, tecnicas adaptadas sem copiar codigo:
   Clique com texto destrutivo exige confirm local automatico.
 Passos v2:
   {"find_in_tree": {"title": "App", "text": "Salvar"}}
+  v7: cache arvore/janelas TTL curto invalidado em acao;
+  {"find_many": {"title": "App", "texts": ["Salvar", "Cancelar"]}}
+  {"wait_text": {"title": "App", "text": "Pronto", "timeout_ms": 5000}}
   {"cache_set": {"app": "whatsapp", "element": "search", "x": 350, "y": 150}}
   {"cache_click": {"app": "whatsapp", "element": "search"}}
   {"crop": {"x": 0, "y": 60, "width": 700, "height": 140}}
+v8: mouse direto sem captura, coordenada relativa a janela:
+{"mouse_move":{"window":"OpenBot","x":200,"y":100}}
+  {"mouse_click": {"window": "OpenBot", "x": 200, "y": 100,
+                   "require_focus": "OpenBot"}}
+  {"scroll": {"window": "OpenBot", "x": 300, "y": 600, "dy": -600}}
+  Arvore esqueleto (<=8 nos, Electron sem renderer accessibility)
+  nao entra em retry: click_text cai direto no fallback configurado.
+  wait_change tem teto de capturas e poll minimo, sem print em loop.
   {"whatsapp_find": {"contact": "Nome do contato"}}
 """
 import base64
@@ -79,9 +95,9 @@ TOKEN_FILE = os.path.expanduser(os.environ.get(
 
 DEFAULTS = {"screenshot_after": False, "include_screenshot": False,
             "interactive_only": True, "include_tree": False}
-VERSION = 4
+VERSION = 8
 CACHE_FILE = os.path.expanduser(os.environ.get(
-    "MORADOR_CACHE_FILE", "~/.cache/muse-morador/cache.json"))
+    "MORADOR_CACHE_FILE", "~/.cache/morador/cache.json"))
 # Coordenadas absolutas conhecidas em 1920x1200, guardadas relativas à
 # janela no primeiro uso. Validadas contra os bounds atuais a cada clique.
 SEED_CACHE = {
@@ -430,11 +446,23 @@ mcp = MCP()
 task_lock = threading.Lock()
 
 
-def windows():
+_WINDOWS_CACHE = {"at": 0.0, "data": []}
+_STATE_CACHE = {}
+_CACHE_TTL = 1.5
+
+def invalidate_caches():
+    _WINDOWS_CACHE["at"] = 0.0
+    _STATE_CACHE.clear()
+
+def windows(fresh=False):
+    if not fresh and time.time() - _WINDOWS_CACHE["at"] < 0.8:
+        return _WINDOWS_CACHE["data"]
     out = mcp.tool("list_windows")
     for t in out["texts"]:
         try:
-            return json.loads(t).get("windows", [])
+            data = json.loads(t).get("windows", [])
+            _WINDOWS_CACHE.update(at=time.time(), data=data)
+            return data
         except ValueError:
             continue
     return []
@@ -524,6 +552,7 @@ def region_hash(x, y, width, height):
     path = capture_area_file(x, y, width, height)
     if not path:
         return None
+    STATS["captures"] += 1
     try:
         from PIL import Image
         img = Image.open(path).convert("L").resize((32, 32))
@@ -576,26 +605,460 @@ def capture_crop(x, y, width, height, quality=65):
     return base64.b64encode(raw).decode(), len(raw), ocr
 
 
-def find_in_tree(title, text):
-    out = mcp.tool("get_app_state", {"title": title, "max_nodes": 400,
-                                     "interactive_only": False})
-    needle = text.lower()
+def app_state(title, max_nodes=250, interactive_only=True, fresh=False):
+    key = (title.lower(), max_nodes, interactive_only)
+    hit = _STATE_CACHE.get(key)
+    if not fresh and hit and time.time() - hit[0] < _CACHE_TTL:
+        return hit[1]
+    out = mcp.tool("get_app_state", {"title": title,
+                                     "max_nodes": max_nodes,
+                                     "interactive_only": interactive_only,
+                                     "include_screenshot": False,
+                                     "screenshot_after": False})
     for t in out["texts"]:
         try:
-            tree = json.loads(t).get("accessibility_tree", [])
+            data = json.loads(t)
         except ValueError:
             continue
-        for node in tree:
-            name = (node.get("name") or "")
-            content = ((node.get("text") or {}).get("content") or "")
-            if needle in name.lower() or needle in content.lower():
-                return {"ok": True, "name": name[:120],
-                        "role": node.get("role"),
-                        "bounds": node.get("bounds")}
-        return {"ok": False, "nodes": len(tree),
-                "error": f"texto não está na árvore: {text}"}
-    return {"ok": False, "error": "árvore ilegível"}
+        tree = data.get("accessibility_tree") or []
+        snap = None
+        stack = [data]
+        while stack and not snap:
+            cur = stack.pop()
+            if isinstance(cur, dict):
+                for k in ("snapshot_id", "snapshotId"):
+                    if cur.get(k):
+                        snap = cur[k]; break
+                stack.extend(v for v in cur.values()
+                             if isinstance(v, (dict, list)))
+            elif isinstance(cur, list):
+                stack.extend(cur[:50])
+        result = {"ok": bool(tree), "tree": tree, "snapshot_id": snap,
+                  "keys": sorted(data.keys())[:20]}
+        _STATE_CACHE[key] = (time.time(), result)
+        return result
+    return {"ok": False, "tree": [], "snapshot_id": None, "keys": []}
 
+
+def _node_score(node, needle):
+    name = (node.get("name") or "").strip()
+    content = ((node.get("text") or {}).get("content") or "").strip()
+    best = None
+    for cand in (name, content):
+        low = cand.lower()
+        if not low:
+            continue
+        if low == needle:
+            score = 0
+        elif low.startswith(needle):
+            score = 1
+        elif needle in low:
+            score = 2
+        else:
+            continue
+        best = score if best is None else min(best, score)
+    if best is None:
+        return None
+    role = (node.get("role") or "").lower()
+    if role in ("push button", "button", "link", "menu item",
+                "list item", "check box", "radio button", "tab",
+                "toggle button"):
+        best -= 0.5
+    states = node.get("states") or []
+    if "visible" not in states and "showing" not in states:
+        best += 2
+    if not node.get("bounds"):
+        best += 1
+    return best
+
+
+def find_node(title, text):
+    st = app_state(title)
+    needle0 = text.lower()
+    # Electron sem --force-renderer-accessibility expoe so o esqueleto
+    # application/frame (medido: OpenBot 4 nos). Buscar a arvore cheia
+    # de 800 nos nao cria conteudo e so custa tempo a cada retry.
+    skeleton = len(st["tree"]) <= 8
+    if not skeleton and not any(
+            _node_score(n, needle0) is not None for n in st["tree"]):
+        full = app_state(title, max_nodes=800, interactive_only=False)
+        if full["tree"]:
+            st = full
+    needle = text.lower()
+    scored = []
+    for node in st["tree"]:
+        sc = _node_score(node, needle)
+        if sc is not None:
+            scored.append((sc, node))
+    if not scored:
+        return {"ok": False, "nodes": len(st["tree"]),
+                "skeleton": skeleton,
+                "snapshot_id": st["snapshot_id"],
+                "error": f"texto não está na árvore: {text}"}
+    scored.sort(key=lambda x: x[0])
+    node = scored[0][1]
+    return {"ok": True, "name": (node.get("name") or "")[:120],
+            "role": node.get("role"), "bounds": node.get("bounds"),
+            "index": node.get("index"), "snapshot_id": st["snapshot_id"],
+            "matches": len(scored), "nodes": len(st["tree"]), "keys": st["keys"]}
+
+
+def find_in_tree(title, text):
+    return find_node(title, text)
+
+def find_many(title, texts):
+    """Varios textos num snapshot so: 1 travessia, N respostas."""
+    st = app_state(title)
+    out = {}
+    for text in texts:
+        needle = text.lower()
+        scored = [(sc, n) for n in st["tree"]
+                  if (sc := _node_score(n, needle)) is not None]
+        if scored:
+            scored.sort(key=lambda x: x[0])
+            node = scored[0][1]
+            out[text] = {"ok": True, "name": (node.get("name") or "")[:120],
+                         "role": node.get("role"),
+                         "bounds": node.get("bounds"),
+                         "index": node.get("index"),
+                         "matches": len(scored)}
+        else:
+            out[text] = {"ok": False, "matches": 0}
+    return {"ok": all(v["ok"] for v in out.values()),
+            "snapshot_id": st["snapshot_id"], "nodes": len(st["tree"]),
+            "results": out}
+
+def wait_text(cfg):
+    """Espera condicao na arvore, sem sleep fixo cego."""
+    title, text = cfg["title"], cfg["text"]
+    want = cfg.get("present", True)
+    deadline = time.time() + cfg.get("timeout_ms", 5000) / 1000
+    polls = 0
+    while True:
+        polls += 1
+        st = app_state(title, fresh=True)
+        needle = text.lower()
+        found = any(_node_score(n, needle) is not None for n in st["tree"])
+        if found == want:
+            return {"ok": True, "present": found, "polls": polls}
+        if time.time() > deadline:
+            return {"ok": False, "present": found, "polls": polls,
+                    "error": f"texto {'nao apareceu' if want else 'nao sumiu'}: {text}"}
+        if stopped():
+            return {"ok": False, "stopped_by_physical_click": True,
+                    "error": "parado pelo clique fisico do usuario"}
+        time.sleep(cfg.get("poll_ms", 120) / 1000)
+
+
+OCR_PYTHON = os.environ.get(
+    "MORADOR_OCR_PYTHON", os.path.expanduser("~/.local/share/morador-ocr-venv/bin/python"))
+_OCR_SCRIPT = r"""
+import json, sys
+path, needle = sys.argv[1], sys.argv[2].lower()
+from rapidocr import RapidOCR
+engine = RapidOCR()
+result = engine(path)
+items = []
+texts = getattr(result, "txts", None) or []
+boxes = getattr(result, "boxes", None)
+scores = getattr(result, "scores", None) or []
+if boxes is not None:
+    for i, txt in enumerate(texts):
+        box = boxes[i]
+        xs = [float(pt[0]) for pt in box]; ys = [float(pt[1]) for pt in box]
+        items.append({"text": txt, "score": float(scores[i]) if i < len(scores) else None,
+                      "x": sum(xs)/len(xs), "y": sum(ys)/len(ys),
+                      "box": [min(xs), min(ys), max(xs), max(ys)]})
+hits = [it for it in items if needle in it["text"].lower()]
+hits.sort(key=lambda it: (it["text"].lower() != needle, len(it["text"])))
+print(json.dumps({"items": len(items), "hits": hits[:5],
+                  "sample": [it["text"] for it in items[:12]]}))
+"""
+
+_TEMPLATE_SCRIPT = r"""
+import json, sys
+import cv2
+screen, template, threshold = sys.argv[1], sys.argv[2], float(sys.argv[3])
+img = cv2.imread(screen); tpl = cv2.imread(template)
+if img is None or tpl is None:
+    print(json.dumps({"ok": False, "error": "imagem ilegivel"})); raise SystemExit
+res = cv2.matchTemplate(img, tpl, cv2.TM_CCOEFF_NORMED)
+_, best, _, loc = cv2.minMaxLoc(res)
+h, w = tpl.shape[:2]
+print(json.dumps({"ok": best >= threshold, "score": round(float(best), 4),
+                  "x": loc[0] + w/2, "y": loc[1] + h/2}))
+"""
+
+
+
+_VISION_WORKER_SCRIPT = r"""
+import json, sys
+engine = None
+cv2 = None
+def get_engine():
+    global engine
+    if engine is None:
+        from rapidocr import RapidOCR
+        engine = RapidOCR(params={'Global.use_cls': False, 'Rec.rec_batch_num': 16, 'Det.limit_type': 'max', 'Det.limit_side_len': 1280})
+    return engine
+def get_cv2():
+    global cv2
+    if cv2 is None:
+        import cv2 as _cv2
+        cv2 = _cv2
+    return cv2
+for line in sys.stdin:
+    try:
+        req = json.loads(line)
+        op = req.get("op")
+        if op == "warm":
+            get_engine(); get_cv2()
+            out = {"ok": True, "warm": True}
+        elif op == "ocr":
+            needle = req["needle"].lower()
+            result = get_engine()(req["path"])
+            items = []
+            texts = getattr(result, "txts", None) or []
+            boxes = getattr(result, "boxes", None)
+            scores = getattr(result, "scores", None) or []
+            if boxes is not None:
+                for i, txt in enumerate(texts):
+                    box = boxes[i]
+                    xs = [float(pt[0]) for pt in box]; ys = [float(pt[1]) for pt in box]
+                    items.append({"text": txt, "score": float(scores[i]) if i < len(scores) else None,
+                                  "x": sum(xs)/len(xs), "y": sum(ys)/len(ys),
+                                  "box": [min(xs), min(ys), max(xs), max(ys)]})
+            hits = [it for it in items if needle in it["text"].lower()]
+            hits.sort(key=lambda it: (it["text"].lower() != needle, len(it["text"])))
+            out = {"items": len(items), "hits": hits[:5],
+                   "sample": [it["text"] for it in items[:12]]}
+        elif op == "template":
+            c = get_cv2()
+            img = c.imread(req["path"], c.IMREAD_GRAYSCALE); tpl = c.imread(req["template"], c.IMREAD_GRAYSCALE)
+            if img is None or tpl is None:
+                out = {"ok": False, "error": "imagem ilegivel"}
+            else:
+                res = c.matchTemplate(img, tpl, c.TM_CCOEFF_NORMED)
+                _, best, _, loc = c.minMaxLoc(res)
+                h, w = tpl.shape[:2]
+                out = {"ok": best >= req["threshold"], "score": round(float(best), 4),
+                       "x": loc[0] + w/2, "y": loc[1] + h/2}
+        else:
+            out = {"ok": False, "error": "op desconhecida"}
+    except Exception as e:
+        out = {"ok": False, "error": f"{type(e).__name__}: {e}"}
+    sys.stdout.write(json.dumps(out) + "\n"); sys.stdout.flush()
+"""
+
+class _VisionWorker:
+    """OCR/OpenCV residentes: modelo carrega uma vez, nao a cada chamada."""
+    def __init__(self):
+        self.proc = None
+        self.lock = threading.Lock()
+        self.warm = False
+    def _start(self):
+        self.proc = subprocess.Popen(
+            [OCR_PYTHON, "-u", "-c", _VISION_WORKER_SCRIPT],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True)
+    def call(self, req, timeout=30):
+        if not os.path.exists(OCR_PYTHON):
+            return None, "venv OCR ausente"
+        with self.lock:
+            for attempt in (1, 2):
+                try:
+                    if self.proc is None or self.proc.poll() is not None:
+                        self._start(); self.warm = False
+                    self.proc.stdin.write(json.dumps(req) + "\n")
+                    self.proc.stdin.flush()
+                    import select
+                    ready, _, _ = select.select([self.proc.stdout], [], [], timeout)
+                    if not ready:
+                        raise TimeoutError("vision worker timeout")
+                    line = self.proc.stdout.readline()
+                    if not line:
+                        raise OSError("vision worker fechou")
+                    data = json.loads(line)
+                    if req.get("op") == "warm" and data.get("ok"):
+                        self.warm = True
+                    return data, None
+                except Exception as e:
+                    try:
+                        if self.proc: self.proc.kill()
+                    except Exception:
+                        pass
+                    self.proc = None; self.warm = False
+                    if attempt == 2:
+                        return None, str(e)
+    def status(self):
+        return {"alive": bool(self.proc and self.proc.poll() is None),
+                "warm": self.warm}
+
+vision = _VisionWorker()
+
+def _run_venv(script, args, timeout=30):
+    if not os.path.exists(OCR_PYTHON):
+        return None, "venv OCR ausente"
+    try:
+        r = subprocess.run([OCR_PYTHON, "-c", script] + args,
+                           capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, str(e)
+    if r.returncode != 0:
+        return None, (r.stderr or r.stdout)[-300:]
+    try:
+        return json.loads(r.stdout.strip().splitlines()[-1]), None
+    except (ValueError, IndexError):
+        return None, r.stdout[-300:]
+
+
+def _window_region(title):
+    bounds, found = window_bounds(title)
+    if not bounds:
+        return None, None, f"janela não encontrada: {title}"
+    return bounds, found, None
+
+
+def capture_window_file(bounds):
+    path = capture_area_file(bounds["x"], bounds["y"],
+                             bounds["width"], bounds["height"])
+    if path:
+        return path
+    # Area grande pode falhar no GNOME: screenshot MCP fica local,
+    # corta com PIL e nunca sai do notebook.
+    try:
+        from PIL import Image
+        img = mcp.tool("screenshot", {"full_screen": True,
+                                      "format": "jpeg", "scale": 1.0,
+                                      "quality": 85})
+        if not img["images"]:
+            return None
+        full = Image.open(io.BytesIO(base64.b64decode(img["images"][0])))
+        crop = full.crop((bounds["x"], bounds["y"],
+                          bounds["x"] + bounds["width"],
+                          bounds["y"] + bounds["height"]))
+        path = f"/tmp/muse-morador-win-{os.getpid()}.png"
+        crop.save(path)
+        return path
+    except Exception:
+        return None
+
+
+def ocr_click(cfg):
+    title = cfg.get("window_title") or cfg.get("title") or ""
+    text = cfg["text"]
+    bounds, found, err = _window_region(title)
+    if err:
+        return {"ok": False, "error": err}
+    if cfg.get("region"):
+        rx, ry, rw, rh = cfg["region"]
+        bounds = {"x": bounds["x"] + rx, "y": bounds["y"] + ry,
+                  "width": rw, "height": rh}
+    path = capture_window_file(bounds)
+    if not path:
+        return {"ok": False, "error": "captura de area falhou"}
+    STATS["captures"] += 1
+    try:
+        data, err = vision.call({"op": "ocr", "path": path, "needle": text})
+        if err:
+            data, err = _run_venv(_OCR_SCRIPT, [path, text])
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    if err or not data or not data.get("hits"):
+        return {"ok": False, "via": "rapidocr",
+                "error": err or f"OCR nao achou: {text}",
+                "ocr_items": (data or {}).get("items"),
+                "sample": (data or {}).get("sample")}
+    hit = data["hits"][0]
+    x = round(bounds["x"] + hit["x"])
+    y = round(bounds["y"] + hit["y"])
+    if cfg.get("dry_run"):
+        return {"ok": True, "via": "rapidocr", "dry_run": True,
+                "point": [x, y], "hit": hit, "window": found}
+    if uinput_click(x, y):
+        return {"ok": True, "via": "rapidocr+uinput", "point": [x, y],
+                "hit": hit, "window": found}
+    out = mcp.tool("click", {"x": x, "y": y})
+    return {"ok": out["ok"], "via": "rapidocr+mcp", "point": [x, y],
+            "hit": hit, "window": found}
+
+
+def template_click(cfg):
+    title = cfg.get("window_title") or cfg.get("title") or ""
+    if title:
+        bounds, found, err = _window_region(title)
+        if err:
+            return {"ok": False, "error": err}
+    else:
+        bounds, found = {"x": 0, "y": 0, "width": 1920, "height": 1200}, None
+    path = capture_window_file(bounds)
+    if not path:
+        return {"ok": False, "error": "captura de area falhou"}
+    STATS["captures"] += 1
+    try:
+        data, err = vision.call({"op": "template", "path": path,
+                                 "template": cfg["template"],
+                                 "threshold": float(cfg.get("threshold", 0.85))})
+        if err:
+            data, err = _run_venv(_TEMPLATE_SCRIPT,
+                                  [path, cfg["template"],
+                                   str(cfg.get("threshold", 0.85))])
+    finally:
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+    if err or not data or not data.get("ok"):
+        return {"ok": False, "via": "opencv-template",
+                "error": err or (data or {}).get("error") or "template abaixo do limiar",
+                "score": (data or {}).get("score")}
+    x = round(bounds["x"] + data["x"])
+    y = round(bounds["y"] + data["y"])
+    if cfg.get("dry_run"):
+        return {"ok": True, "via": "opencv-template", "dry_run": True,
+                "point": [x, y], "score": data["score"], "window": found}
+    if uinput_click(x, y):
+        return {"ok": True, "via": "opencv-template+uinput",
+                "point": [x, y], "score": data["score"], "window": found}
+    out = mcp.tool("click", {"x": x, "y": y})
+    return {"ok": out["ok"], "via": "opencv-template+mcp",
+            "point": [x, y], "score": data["score"], "window": found}
+
+
+def click_text_snapshot(cfg):
+    title = cfg.get("window_title") or cfg.get("title") or ""
+    text = cfg["text"]
+    hit = find_node(title, text)
+    if not hit["ok"]:
+        return hit
+    if cfg.get("dry_run"):
+        return {**hit, "dry_run": True, "via": "snapshot"}
+    args = {"window_title": title, "text": text}
+    if hit.get("snapshot_id"):
+        args["snapshot_id"] = hit["snapshot_id"]
+    if hit.get("index") is not None:
+        args["element_index"] = hit["index"]
+    out = mcp.tool("click", args)
+    detail = " ".join(out["texts"])[:400]
+    if out["ok"]:
+        return {**hit, "ok": True, "via": "snapshot+element_index",
+                "detail": detail}
+    # Snapshot pode expirar se outro cliente leu a arvore: relê uma vez.
+    hit2 = find_node(title, text)
+    if hit2["ok"] and hit2.get("snapshot_id"):
+        args2 = {"window_title": title, "text": text,
+                 "snapshot_id": hit2["snapshot_id"]}
+        if hit2.get("index") is not None:
+            args2["element_index"] = hit2["index"]
+        out2 = mcp.tool("click", args2)
+        if out2["ok"]:
+            return {**hit2, "ok": True, "via": "snapshot-retry",
+                    "detail": " ".join(out2["texts"])[:400]}
+        detail = " ".join(out2["texts"])[:400]
+    return {**hit, "ok": False, "via": "snapshot", "error": detail}
 
 
 def whatsapp_find(cfg):
@@ -740,6 +1203,47 @@ def is_destructive(step):
     return bool(DESTRUCTIVE.search(step_label(step)))
 
 
+def _window_point(cfg):
+    """Coordenada relativa a janela, validada contra bounds atuais."""
+    title = cfg.get("window") or cfg.get("window_title") or ""
+    if title:
+        bounds, found = window_bounds(title)
+        if not bounds:
+            return None, f"janela não encontrada: {title}"
+        x = bounds["x"] + cfg["x"] * bounds["width"] / cfg.get(
+            "win_w", bounds["width"])
+        y = bounds["y"] + cfg["y"] * bounds["height"] / cfg.get(
+            "win_h", bounds["height"])
+        return (round(x), round(y)), found
+    return (round(cfg["x"]), round(cfg["y"])), None
+
+
+def mouse_step(kind, cfg):
+    """Mouse direto, zero captura. uinput se houver, senao MCP."""
+    if cfg.get("require_focus") and \
+            cfg["require_focus"].lower() not in focused_title().lower():
+        return {"kind": kind, "ok": False,
+                "error": "foco saiu da janela, mouse cancelado"}
+    point, info = _window_point(cfg)
+    if not point:
+        return {"kind": kind, "ok": False, "error": info}
+    x, y = point
+    if kind == "mouse_click" and uinput_click(x, y):
+        return {"kind": kind, "ok": True, "point": [x, y],
+                "via": "uinput", "captures": 0}
+    tool = {"mouse_move": "mouse_move", "mouse_click": "click",
+            "scroll": "scroll"}[kind]
+    args = {"x": x, "y": y}
+    if kind == "scroll":
+        args["dy"] = cfg.get("dy", -600)
+        if cfg.get("dx"):
+            args["dx"] = cfg["dx"]
+    out = mcp.tool(tool, args)
+    return {"kind": kind, "ok": out["ok"], "point": [x, y],
+            "via": "mcp", "captures": 0,
+            "detail": " ".join(out["texts"])[:200]}
+
+
 def run_step(step):
     """Executa um passo local. Devolve dict com ok e detalhe curto."""
     if stopped():
@@ -774,24 +1278,33 @@ def run_step(step):
         return {"kind": "batch", "ok": out["ok"],
                 "detail": " ".join(out["texts"])[:300]}
     if "wait_change" in step:
+        # Captura interna em loop pisca e pesa: poll minimo 250ms e
+        # teto duro de capturas. Prefira wait_text quando houver texto.
         cfg = step["wait_change"]
         x, y, w, h = cfg["crop"]
+        max_captures = max(2, min(int(cfg.get("max_captures", 6)), 12))
+        poll = max(250, int(cfg.get("poll_ms", 250))) / 1000
+        captures = 0
         first = region_hash(x, y, w, h)
+        captures += 1 if first else 0
         deadline = time.time() + cfg.get("timeout_ms", 3000) / 1000
-        while time.time() < deadline:
+        while time.time() < deadline and captures < max_captures:
             if stopped():
                 return {"kind": "wait_change", "ok": False,
+                        "captures": captures,
                         "stopped_by_physical_click": True,
                         "error": "parado pelo clique fisico do usuario"}
-            time.sleep(cfg.get("poll_ms", 80) / 1000)
+            time.sleep(poll)
             cur = region_hash(x, y, w, h)
+            captures += 1 if cur else 0
             if first and cur and cur != first:
                 return {"kind": "wait_change", "ok": True,
-                        "changed": True}
+                        "changed": True, "captures": captures}
             if first is None and cur:
                 first = cur
         return {"kind": "wait_change", "ok": False,
-                "error": "regiao nao mudou no prazo"}
+                "captures": captures,
+                "error": "regiao nao mudou no prazo ou teto de capturas"}
     if "wait_ms" in step:
         ok = sleep_interruptible(step["wait_ms"] / 1000)
         return {"kind": "wait_ms", "ok": ok,
@@ -830,20 +1343,55 @@ def run_step(step):
         cfg = dict(step["click_text"])
         timeout = cfg.pop("timeout_ms", 5000) / 1000
         deadline = time.time() + timeout
+        last = None
         while True:
-            out = mcp.tool("click", cfg)
-            if out["ok"]:
-                return {"kind": "click_text", "ok": True,
-                        "detail": " ".join(out["texts"])[:300]}
-            if time.time() > deadline:
-                return {"kind": "click_text", "ok": False,
-                        "error": " ".join(out["texts"])[:300]}
+            last = click_text_snapshot(cfg)
+            if last["ok"]:
+                return {"kind": "click_text", **last}
+            # Esqueleto nao vira arvore esperando: sem retry de 5s.
+            if last.get("skeleton") or time.time() > deadline:
+                break
             time.sleep(0.2)
-
+        if cfg.get("ocr_fallback", True) and not cfg.get("dry_run"):
+            ocr = ocr_click(cfg)
+            if ocr["ok"]:
+                return {"kind": "click_text", **ocr,
+                        "tree_error": last.get("error")}
+            return {"kind": "click_text", "ok": False,
+                    "error": last.get("error"),
+                    "ocr_error": ocr.get("error"),
+                    "ocr_sample": ocr.get("sample")}
+        return {"kind": "click_text", **last}
+    if "windows" in step:
+        return {"kind": "windows", "ok": True,
+                "windows": [{"title": w.get("title"),
+                             "app_id": w.get("app_id"),
+                             "focused": w.get("focused"),
+                             "bounds": w.get("bounds")}
+                            for w in windows()]}
+    if "warm_vision" in step:
+        data, err = vision.call({"op": "warm"}, timeout=60)
+        return {"kind": "warm_vision", "ok": bool(data and data.get("ok")),
+                "vision_worker": vision.status(),
+                **({"error": err} if err else {})}
+    if "ocr_click" in step:
+        return {"kind": "ocr_click", **ocr_click(step["ocr_click"])}
+    if "template_click" in step:
+        return {"kind": "template_click",
+                **template_click(step["template_click"])}
     if "find_in_tree" in step:
         cfg = step["find_in_tree"]
         return {"kind": "find_in_tree",
                 **find_in_tree(cfg["title"], cfg["text"])}
+    if "find_many" in step:
+        cfg = step["find_many"]
+        return {"kind": "find_many",
+                **find_many(cfg["title"], cfg["texts"])}
+    if "wait_text" in step:
+        return {"kind": "wait_text", **wait_text(step["wait_text"])}
+    for _kind in ("mouse_move", "mouse_click", "scroll"):
+        if _kind in step:
+            return mouse_step(_kind, step[_kind])
     if "cache_set" in step:
         cfg = step["cache_set"]
         cache = load_cache()
@@ -945,6 +1493,12 @@ def run_task(body):
         except Exception as e:
             r = {"kind": "erro", "ok": False,
                  "error": f"{type(e).__name__}: {e}"}
+        if any(k in step for k in ("click_text", "ocr_click",
+                "template_click", "cache_click", "semantic_action",
+                "mouse_click", "scroll",
+                "type_local", "tool", "batch", "whatsapp_find",
+                "confirm_click")):
+            invalidate_caches()
         r["i"] = i
         r["seconds"] = round(time.time() - s0, 3)
         results.append(r)
@@ -1017,7 +1571,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             self._json(200, {"ok": True, "morador": True,
                              "version": VERSION,
-                             "ocr_tesseract": bool(shutil.which("tesseract")),
+                             "ocr_tesseract": bool(shutil.which("tesseract")), "ocr_rapid": os.path.exists(OCR_PYTHON),
                              "cache_entries": len(load_cache()),
                              "click_guard": {
                                  "devices": GUARD["devices"],
@@ -1030,6 +1584,7 @@ class Handler(BaseHTTPRequestHandler):
                              "uinput_error": UINPUT["error"],
                              "uinput_keyboard": UINPUT_KB["fd"] is not None,
                              "uinput_keyboard_error": UINPUT_KB["error"],
+                             "vision_worker": vision.status(),
                              "keepalive": True})
         else:
             self._json(404, {"ok": False})

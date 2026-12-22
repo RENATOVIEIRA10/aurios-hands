@@ -17,6 +17,7 @@ After=graphical-session.target
 [Service]
 ExecStart=$BIN/morador-server
 Environment=MORADOR_TOKEN_FILE=$CONF/token
+Environment=MORADOR_OCR_PYTHON=${MORADOR_OCR_PYTHON:-$HOME/.local/share/morador-ocr-venv/bin/python}
 Restart=on-failure
 [Install]
 WantedBy=default.target
@@ -24,3 +25,5 @@ EOF
 systemctl --user daemon-reload
 systemctl --user enable --now morador.service
 echo "Morador instalado. Token em $CONF/token (600). Nao compartilhe."
+echo "OCR opcional: crie o venv com RapidOCR e aponte MORADOR_OCR_PYTHON para ele."
+echo "Clique fisico e uinput podem pedir permissao em /dev/input e /dev/uinput na sua sessao."
