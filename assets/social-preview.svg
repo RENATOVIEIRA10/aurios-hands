@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="420" viewBox="0 0 1280 420" role="img" aria-labelledby="title desc"><title id="title">Aurios Hands</title><desc id="desc">Agente envia um plano inteiro, o residente local executa no Linux e devolve uma prova pequena.</desc>
+<rect width="1280" height="420" fill="#0E0F11"/><path d="M0 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M80 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M160 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M240 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M320 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M400 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M480 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M560 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M640 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M720 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M800 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M880 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M960 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M1040 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M1120 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M1200 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M1280 0V420" stroke="#C8F031" stroke-opacity="0.07"/><path d="M0 0H1280" stroke="#C8F031" stroke-opacity="0.07"/><path d="M0 80H1280" stroke="#C8F031" stroke-opacity="0.07"/><path d="M0 160H1280" stroke="#C8F031" stroke-opacity="0.07"/><path d="M0 240H1280" stroke="#C8F031" stroke-opacity="0.07"/><path d="M0 320H1280" stroke="#C8F031" stroke-opacity="0.07"/><path d="M0 400H1280" stroke="#C8F031" stroke-opacity="0.07"/>
+<rect x="64" y="48" width="46" height="46" rx="7" fill="#C8F031"/><text x="75" y="84" font-family="Geist,Inter,Arial" font-size="37" font-weight="800" fill="#0E0F11">a</text>
+<text x="126" y="69" font-family="Geist Mono,monospace" font-size="14" letter-spacing="4" fill="#C8F031">AURIOS · OPEN SOURCE · V8</text>
+<text x="64" y="158" font-family="Geist,Inter,Arial" font-size="72" font-weight="800" letter-spacing="-3" fill="#FAFAF9">Aurios Hands</text>
+<text x="67" y="208" font-family="Geist,Inter,Arial" font-size="27" fill="#D8DAD6">Mãos rápidas para agentes no seu Linux.</text>
+<rect x="64" y="240" width="470" height="52" fill="#C8F031"/><text x="84" y="274" font-family="Geist,Inter,Arial" font-size="23" font-weight="750" fill="#0E0F11">Um plano. Zero print por clique.</text>
+<text x="67" y="348" font-family="Geist Mono,monospace" font-size="15" letter-spacing="2" fill="#9EA39B">LOCALHOST · TOKEN · CLIQUE FÍSICO PARA</text>
+<g font-family="Geist,Inter,Arial">
+<rect x="690" y="72" width="500" height="276" rx="18" fill="#15171A" stroke="#34383D"/>
+<circle cx="722" cy="102" r="6" fill="#C8F031"/><circle cx="746" cy="102" r="6" fill="#555B52"/><circle cx="770" cy="102" r="6" fill="#555B52"/>
+<text x="800" y="108" font-family="Geist Mono,monospace" font-size="14" fill="#9EA39B">plano.json</text>
+<text x="722" y="156" font-family="Geist Mono,monospace" font-size="18" fill="#FAFAF9">{ "steps": [</text>
+<text x="752" y="190" font-family="Geist Mono,monospace" font-size="17" fill="#C8F031">"activate_window",</text>
+<text x="752" y="222" font-family="Geist Mono,monospace" font-size="17" fill="#D8DAD6">"click_text", "type",</text>
+<text x="752" y="254" font-family="Geist Mono,monospace" font-size="17" fill="#D8DAD6">"crop_proof"</text>
+<text x="722" y="288" font-family="Geist Mono,monospace" font-size="18" fill="#FAFAF9">] }</text>
+<rect x="990" y="286" width="164" height="38" rx="19" fill="#C8F031"/><text x="1018" y="311" font-size="16" font-weight="750" fill="#0E0F11">prova pequena</text>
+</g></svg>

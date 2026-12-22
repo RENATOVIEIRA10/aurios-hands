@@ -1,4 +1,21 @@
-![Aurios Hands](assets/banner.svg)
+<p align="center">
+  <img src="assets/banner.svg" alt="Aurios Hands, mãos rápidas para agentes no Linux, um plano e zero print por clique" width="100%">
+</p>
+
+<p align="center">
+  <img alt="Versão 8" src="https://img.shields.io/badge/vers%C3%A3o-8-C8F031?style=flat-square&labelColor=0E0F11">
+  <img alt="Licença MIT" src="https://img.shields.io/badge/licen%C3%A7a-MIT-C8F031?style=flat-square&labelColor=0E0F11">
+  <img alt="Linux" src="https://img.shields.io/badge/Linux-GNOME%20Wayland-C8F031?style=flat-square&labelColor=0E0F11&logo=linux&logoColor=0E0F11">
+  <img alt="Python" src="https://img.shields.io/badge/Python-residente%20local-C8F031?style=flat-square&labelColor=0E0F11&logo=python&logoColor=0E0F11">
+</p>
+
+<p align="center">
+  <a href="#instalação">Instalação</a> ·
+  <a href="#uso">Uso</a> ·
+  <a href="#segurança">Segurança</a> ·
+  <a href="#limites-honestos">Limites</a> ·
+  <a href="#aurios-hands-in-english">English</a>
+</p>
 
 # Aurios Hands
 
@@ -36,6 +53,18 @@ python3 test_v8.py
 Ele cobre árvore esqueleto sem retry, mouse direto com zero captura e teto do `wait_change`, com um MCP falso.
 
 ## Como funciona
+
+<p align="center">
+  <img src="assets/architecture.svg" alt="Fluxo do Aurios Hands: agente manda o plano, foco é conferido, execução acontece localmente e uma prova pequena volta" width="100%">
+</p>
+
+| Parte | Trabalho |
+| --- | --- |
+| Agente | Manda o plano inteiro em uma chamada |
+| Aurios Hands | Confere a janela, executa na sessão gráfica e espera as condições localmente |
+| Acessibilidade | Primeira leitura da tela, sem imagem |
+| OCR local | Só no recorte necessário, quando a árvore não basta |
+| Prova | Um recorte pequeno no fim, quando precisa mostrar que terminou |
 
 - `morador.py` roda na sessão gráfica do usuário e escuta só em `127.0.0.1:5210`.
 - Ele conversa com o [computer-use-linux](https://github.com/agent-sh/computer-use-linux) em `127.0.0.1:5200`, que expõe acessibilidade, janelas, clique e digitação no GNOME Wayland.
